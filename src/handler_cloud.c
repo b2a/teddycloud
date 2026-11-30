@@ -8,6 +8,7 @@
 #include "handler.h"
 #include "handler_api.h"
 #include "handler_cloud.h"
+#include "tonie_history.h"
 #include "http/http_client.h"
 
 #include "mqtt.h"
@@ -386,6 +387,7 @@ error_t handleCloudClaim(HttpConnection *connection, const char_t *uri, const ch
     time_format_current(current_time);
     mqtt_sendBoxEvent("LastCloudClaimTime", current_time, client_ctx);
     setLastRuid(ruid, client_ctx->settingsNoOverlay);
+    tonie_history_record(ruid, client_ctx->settingsNoOverlay, "cloud_claim");
 
     tonie_info_t *tonieInfo;
     tonieInfo = getTonieInfoFromRuid(ruid, true, client_ctx->settings);
@@ -484,6 +486,7 @@ tonie_info_t *getTonieInfoForRequest(HttpConnection *connection, const char_t *u
     if (!noPassword)
     {
         setLastRuid(ruid, client_ctx->settingsNoOverlay);
+        tonie_history_record(ruid, client_ctx->settingsNoOverlay, "cloud_content");
     }
 
     tonie_info_t *tonieInfo;
@@ -636,6 +639,20 @@ error_t handleCloudContentExt(HttpConnection *connection, const char_t *uri, con
     if (tonieInfo == NULL)
     {
         return error;
+    }
+
+    if (!noPassword && connection->request.Range.start == 0 && content_json_has_rotation(&tonieInfo->json))
+    {
+        if (content_json_advance_rotation(&tonieInfo->json, client_ctx->settings))
+        {
+            saveTonieInfo(tonieInfo, true);
+            freeTonieInfo(tonieInfo);
+            tonieInfo = getTonieInfoFromRuid(ruid, true, client_ctx->settings);
+            if (tonieInfo == NULL)
+            {
+                return ERROR_FAILURE;
+            }
+        }
     }
 
     uint8_t *token = connection->private.authentication_token;
@@ -1058,7 +1075,7 @@ void process_freshness_check(client_ctx_t *client_ctx, TonieFreshnessCheckReques
             content_json_update_model(&tonieInfo->json, boxAudioId, NULL);
         }
 
-        if (tonieInfo->json.live || tonieInfo->updated || (tonieInfo->json._source_type == CT_SOURCE_STREAM) || (tonieInfo->json._source_type == CT_SOURCE_TAP_STREAM) || isFlex)
+        if (tonieInfo->json.live || tonieInfo->updated || (tonieInfo->json._source_type == CT_SOURCE_STREAM) || (tonieInfo->json._source_type == CT_SOURCE_TAP_STREAM) || content_json_has_rotation(&tonieInfo->json) || isFlex)
         {
             freshResp->tonie_marked[freshResp->n_tonie_marked++] = freshReq->tonie_infos[i]->uid;
         }

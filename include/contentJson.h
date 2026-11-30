@@ -33,6 +33,11 @@ typedef struct
     bool_t hide;
     bool_t claimed;
 
+    char *rotation_mode;
+    char **rotation_sources;
+    size_t rotation_sources_count;
+    uint32_t rotation_index;
+
     bool_t _has_cloud_auth;
     ct_source_t _source_type;
     char *_streamFile;
@@ -76,4 +81,6 @@ typedef struct
 error_t load_content_json(const char *content_path, contentJson_t *content_json, bool create_if_missing, settings_t *settings);
 error_t save_content_json(const char *json_path, contentJson_t *content_json);
 void content_json_update_model(contentJson_t *content_json, uint32_t audio_id, uint8_t *hash);
+bool content_json_has_rotation(const contentJson_t *content_json);
+bool content_json_advance_rotation(contentJson_t *content_json, settings_t *settings);
 void free_content_json(contentJson_t *content_json);

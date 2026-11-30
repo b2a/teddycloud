@@ -27,6 +27,8 @@
 #include "cache.h"
 #include "libraryMeta.h"
 #include "zip_writer.h"
+#include "tonie_history.h"
+#include "file_index_cache.h"
 
 error_t parsePostData(HttpConnection *connection, char_t *post_data, size_t buffer_size)
 {
@@ -448,6 +450,191 @@ error_t handleApiGetBoxes(HttpConnection *connection, const char_t *uri, const c
     return httpWriteResponse(connection, jsonString, connection->response.contentLength, true);
 }
 
+error_t handleApiGetHistory(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
+{
+    char boxId[64] = {0};
+    char limitStr[16] = {0};
+    size_t limit = 0;
+
+    queryGet(queryString, "boxId", boxId, sizeof(boxId));
+    if (queryGet(queryString, "limit", limitStr, sizeof(limitStr)))
+    {
+        long parsed = strtol(limitStr, NULL, 10);
+        if (parsed > 0)
+        {
+            limit = (size_t)parsed;
+        }
+    }
+
+    char *jsonString = tonie_history_get_json(boxId, limit);
+    if (jsonString == NULL)
+    {
+        return ERROR_FAILURE;
+    }
+
+    httpInitResponseHeader(connection);
+    connection->response.contentType = "application/json";
+    connection->response.contentLength = osStrlen(jsonString);
+
+    return httpWriteResponse(connection, jsonString, connection->response.contentLength, true);
+}
+
+error_t handleApiClearHistory(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
+{
+    if (!tonie_history_clear())
+    {
+        return ERROR_FAILURE;
+    }
+    return httpOkResponse(connection);
+}
+
+error_t handleApiDeleteHistoryEntry(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
+{
+    char idStr[32] = {0};
+    if (!queryGet(queryString, "id", idStr, sizeof(idStr)))
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+
+    uint64_t id = strtoull(idStr, NULL, 10);
+    if (id == 0)
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+
+    if (!tonie_history_delete_entry(id))
+    {
+        return ERROR_NOT_FOUND;
+    }
+    return httpOkResponse(connection);
+}
+
+error_t handleApiSetRotation(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
+{
+    char overlay[16];
+    char ruid[17];
+    const char *rootPath = NULL;
+
+    if (queryPrepare(queryString, &rootPath, overlay, sizeof(overlay), &client_ctx->settings) != NO_ERROR)
+    {
+        return ERROR_FAILURE;
+    }
+    if (!queryGet(queryString, "ruid", ruid, sizeof(ruid)) || osStrlen(ruid) != 16)
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+
+    char_t post_data[POST_BUFFER_SIZE];
+    error_t error = parsePostData(connection, post_data, POST_BUFFER_SIZE);
+    if (error != NO_ERROR)
+    {
+        return error;
+    }
+
+    cJSON *body = cJSON_Parse(post_data);
+    if (body == NULL || !cJSON_IsObject(body))
+    {
+        if (body != NULL)
+        {
+            cJSON_Delete(body);
+        }
+        return ERROR_INVALID_PARAMETER;
+    }
+
+    char *contentPath = NULL;
+    getContentPathFromCharRUID(ruid, &contentPath, client_ctx->settings);
+
+    contentJson_t content_json;
+    load_content_json(contentPath, &content_json, true, client_ctx->settings);
+
+    cJSON *modeObj = cJSON_GetObjectItemCaseSensitive(body, "rotationMode");
+    if (cJSON_IsString(modeObj) && modeObj->valuestring != NULL)
+    {
+        if (content_json.rotation_mode != NULL)
+        {
+            osFreeMem(content_json.rotation_mode);
+        }
+        content_json.rotation_mode = strdup(modeObj->valuestring);
+    }
+
+    cJSON *idxObj = cJSON_GetObjectItemCaseSensitive(body, "rotationIndex");
+    if (cJSON_IsNumber(idxObj) && idxObj->valuedouble >= 0)
+    {
+        content_json.rotation_index = (uint32_t)idxObj->valuedouble;
+    }
+
+    cJSON *sourcesObj = cJSON_GetObjectItemCaseSensitive(body, "rotationSources");
+    if (cJSON_IsArray(sourcesObj))
+    {
+        if (content_json.rotation_sources != NULL)
+        {
+            for (size_t i = 0; i < content_json.rotation_sources_count; i++)
+            {
+                if (content_json.rotation_sources[i] != NULL)
+                {
+                    osFreeMem(content_json.rotation_sources[i]);
+                }
+            }
+            osFreeMem(content_json.rotation_sources);
+            content_json.rotation_sources = NULL;
+            content_json.rotation_sources_count = 0;
+        }
+
+        int arrSize = cJSON_GetArraySize(sourcesObj);
+        if (arrSize > 0)
+        {
+            content_json.rotation_sources = osAllocMem(sizeof(char *) * (size_t)arrSize);
+            if (content_json.rotation_sources != NULL)
+            {
+                size_t validCount = 0;
+                cJSON *elem = NULL;
+                cJSON_ArrayForEach(elem, sourcesObj)
+                {
+                    if (cJSON_IsString(elem) && elem->valuestring != NULL && osStrlen(elem->valuestring) > 0)
+                    {
+                        content_json.rotation_sources[validCount++] = strdup(elem->valuestring);
+                    }
+                }
+                content_json.rotation_sources_count = validCount;
+            }
+        }
+    }
+
+    if (content_json_has_rotation(&content_json))
+    {
+        content_json.live = true;
+        content_json.nocloud = true;
+        if ((content_json.source == NULL || osStrlen(content_json.source) == 0) && content_json.rotation_sources_count > 0)
+        {
+            char *firstResolved = strdup(content_json.rotation_sources[0]);
+            resolveSpecialPathPrefix(&firstResolved, client_ctx->settings);
+            if (!fsDirExists(firstResolved))
+            {
+                if (content_json.source != NULL)
+                {
+                    osFreeMem(content_json.source);
+                }
+                content_json.source = strdup(content_json.rotation_sources[0]);
+            }
+            osFreeMem(firstResolved);
+        }
+    }
+
+    char *jsonPath = custom_asprintf("%s.json", contentPath);
+    error = save_content_json(jsonPath, &content_json);
+
+    cJSON_Delete(body);
+    free_content_json(&content_json);
+    osFreeMem(jsonPath);
+    osFreeMem(contentPath);
+
+    if (error != NO_ERROR)
+    {
+        return error;
+    }
+    return httpOkResponse(connection);
+}
+
 error_t handleApiTrigger(HttpConnection *connection, const char_t *uri, const char_t *queryString, client_ctx_t *client_ctx)
 {
     const char *item = &uri[5];
@@ -727,9 +914,23 @@ error_t handleApiFileIndexV2(HttpConnection *connection, const char_t *uri, cons
             }
         }
 
+        time_t entryMtime = convertDateToUnixTime(&entry.modified);
+
+        if (!isDir && !isCustomImg)
+        {
+            char *cachedEntry = file_index_cache_get(filePathAbsolute, entryMtime, entry.size);
+            if (cachedEntry != NULL)
+            {
+                cJSON_AddItemToArray(jsonArray, cJSON_CreateRaw(cachedEntry));
+                osFreeMem(cachedEntry);
+                osFreeMem(filePathAbsolute);
+                continue;
+            }
+        }
+
         cJSON *jsonEntry = cJSON_CreateObject();
         cJSON_AddStringToObject(jsonEntry, "name", entry.name);
-        cJSON_AddNumberToObject(jsonEntry, "date", convertDateToUnixTime(&entry.modified));
+        cJSON_AddNumberToObject(jsonEntry, "date", entryMtime);
         cJSON_AddNumberToObject(jsonEntry, "size", entry.size);
         cJSON_AddBoolToObject(jsonEntry, "isDir", isDir);
 
@@ -834,6 +1035,16 @@ error_t handleApiFileIndexV2(HttpConnection *connection, const char_t *uri, cons
         }
         freeTonieInfo(tafInfo);
 
+        if (!isDir && !isCustomImg)
+        {
+            char *entryStr = cJSON_PrintUnformatted(jsonEntry);
+            if (entryStr != NULL)
+            {
+                file_index_cache_put(filePathAbsolute, entryMtime, entry.size, entryStr);
+                osFreeMem(entryStr);
+            }
+        }
+
         osFreeMem(filePathAbsolute);
         cJSON_AddItemToArray(jsonArray, jsonEntry);
     }
@@ -896,6 +1107,7 @@ error_t handleApiFileSetListened(HttpConnection *connection, const char_t *uri, 
     if (library_meta_get_listened(pathAbsolute) != target_value)
     {
         error = library_meta_set_listened(pathAbsolute, target_value);
+        file_index_cache_invalidate_file(pathAbsolute);
     }
 
     osFreeMem(pathAbsolute);
@@ -4984,6 +5196,19 @@ error_t getTagInfoJson(char ruid[17], cJSON *jsonTarget, client_ctx_t *client_ct
             cJSON_AddBoolToObject(jsonEntry, "hide", tafInfo->json.hide);
             cJSON_AddBoolToObject(jsonEntry, "claimed", tafInfo->json.claimed);
             cJSON_AddStringToObject(jsonEntry, "source", tafInfo->json.source);
+            cJSON_AddStringToObject(jsonEntry, "rotationMode",
+                                    (tafInfo->json.rotation_mode != NULL && osStrlen(tafInfo->json.rotation_mode) > 0)
+                                        ? tafInfo->json.rotation_mode
+                                        : "off");
+            cJSON_AddNumberToObject(jsonEntry, "rotationIndex", tafInfo->json.rotation_index);
+            cJSON *rotSourcesJson = cJSON_AddArrayToObject(jsonEntry, "rotationSources");
+            for (size_t i = 0; i < tafInfo->json.rotation_sources_count; i++)
+            {
+                if (tafInfo->json.rotation_sources[i] != NULL)
+                {
+                    cJSON_AddItemToArray(rotSourcesJson, cJSON_CreateString(tafInfo->json.rotation_sources[i]));
+                }
+            }
 
             cJSON *tracksArray = cJSON_AddArrayToObject(jsonEntry, "trackSeconds");
             for (size_t i = 0; i < tafInfo->additional.track_positions.count; i++)

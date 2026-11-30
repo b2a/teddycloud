@@ -71,6 +71,8 @@
 #include "toniebox_state.h"       // for get_toniebox_state, get_toniebox_s...
 #include "toniebox_state_type.h"  // for toniebox_state_box_t, toniebox_sta...
 #include "toniesJson.h"           // for tonieboxes_update, tonies_deinit
+#include "tonie_history.h"        // for tonie_history_init, tonie_history_deinit
+#include "file_index_cache.h"     // for file_index_cache_init, file_index_cache_deinit
 
 #define APP_HTTP_MAX_CONNECTIONS 32
 HttpConnection httpConnections[APP_HTTP_MAX_CONNECTIONS];
@@ -164,6 +166,10 @@ request_type_t request_paths[] = {
     {REQ_GET, "/api/getTagIndex", SERTY_WEB, &handleApiTagIndex},
     {REQ_GET, "/api/getTagInfo", SERTY_WEB, &handleApiTagInfo},
     {REQ_GET, "/api/getBoxes", SERTY_WEB, &handleApiGetBoxes},
+    {REQ_GET, "/api/getHistory", SERTY_WEB, &handleApiGetHistory},
+    {REQ_POST, "/api/clearHistory", SERTY_WEB, &handleApiClearHistory},
+    {REQ_POST, "/api/deleteHistoryEntry", SERTY_WEB, &handleApiDeleteHistoryEntry},
+    {REQ_POST, "/api/setRotation", SERTY_WEB, &handleApiSetRotation},
     {REQ_POST, "/api/assignUnknown", SERTY_WEB, &handleApiAssignUnknown},
     {REQ_GET, "/api/settings/getIndex", SERTY_WEB, &handleApiGetIndex},
     {REQ_GET, "/api/settings/get/", SERTY_WEB, &handleApiSettingsGet},
@@ -1001,6 +1007,8 @@ void server_init(bool test)
     mqtt_server_init();
 
     tonies_init();
+    tonie_history_init();
+    file_index_cache_init();
     if (get_settings()->core.tonies_json_auto_update || test)
     {
         tonies_update();
@@ -1101,6 +1109,8 @@ void server_init(bool test)
         }
     }
     mqtt_server_deinit();
+    file_index_cache_deinit();
+    tonie_history_deinit();
     tonies_deinit();
     cache_deinit();
     mutex_manager_deinit();

@@ -1,10 +1,10 @@
 {
-  "web_version": "vX.X.X",
-  "web_gitDirty": "0",
-  "web_gitTag": "unknown",
-  "web_gitDateTime": "2026-10-25 19:48:30 +0100",
   "web_gitSha": "e7512b208d1ef205e86f387d1c54d0c0a3f46ff6",
-  "web_gitTagPrefix": "unknown",
+  "web_gitDirty": "1",
+  "web_gitDateTime": "2026-10-25 19:48:30 +0100",
+  "web_gitTag": "tcw_v0.7.1",
+  "web_version": "v0.7.1",
+  "web_gitTagPrefix": "tcw",
   "web_gitShortSha": "e7512b20",
   "_eof":""
 }

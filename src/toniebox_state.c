@@ -1,6 +1,7 @@
 #include "toniebox_state.h"
 #include "settings.h"
 #include "server_helpers.h"
+#include "tonie_history.h"
 
 static toniebox_state_t Box_State_Overlay[MAX_OVERLAYS];
 
@@ -28,6 +29,7 @@ void tbs_tag_placed(client_ctx_t *client_ctx, uint64_t uid, bool valid)
     if (valid)
     {
         setLastUid(client_ctx->state->tag.uid, client_ctx->settingsNoOverlay);
+        tonie_history_record_uid(client_ctx->state->tag.uid, client_ctx->settingsNoOverlay, "rtnl");
     }
 
     char cuid[16 + 1];

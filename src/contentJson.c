@@ -1,5 +1,8 @@
 #include "contentJson.h"
 
+#include <stdlib.h>
+#include <time.h>
+
 #include "settings.h"
 #include "debug.h"
 #include "cJSON.h"
@@ -32,6 +35,10 @@ error_t load_content_json(const char *content_path, contentJson_t *content_json,
     content_json->_source_model = NULL;
     content_json->hide = false;
     content_json->claimed = false;
+    content_json->rotation_mode = NULL;
+    content_json->rotation_sources = NULL;
+    content_json->rotation_sources_count = 0;
+    content_json->rotation_index = 0;
     content_json->_valid = false;
     content_json->_create_if_missing = create_if_missing;
 
@@ -85,6 +92,31 @@ error_t load_content_json(const char *content_path, contentJson_t *content_json,
                 content_json->tonie_model = jsonGetString(contentJson, "tonie_model");
                 content_json->hide = jsonGetBool(contentJson, "hide");
                 content_json->claimed = jsonGetBool(contentJson, "claimed");
+                content_json->rotation_mode = jsonGetString(contentJson, "rotation_mode");
+                content_json->rotation_index = jsonGetUInt32(contentJson, "rotation_index");
+
+                cJSON *rotSources = cJSON_GetObjectItemCaseSensitive(contentJson, "rotation_sources");
+                if (cJSON_IsArray(rotSources))
+                {
+                    int arrSize = cJSON_GetArraySize(rotSources);
+                    if (arrSize > 0)
+                    {
+                        content_json->rotation_sources = osAllocMem(sizeof(char *) * (size_t)arrSize);
+                        if (content_json->rotation_sources != NULL)
+                        {
+                            size_t validCount = 0;
+                            cJSON *elem = NULL;
+                            cJSON_ArrayForEach(elem, rotSources)
+                            {
+                                if (cJSON_IsString(elem) && elem->valuestring != NULL && osStrlen(elem->valuestring) > 0)
+                                {
+                                    content_json->rotation_sources[validCount++] = strdup(elem->valuestring);
+                                }
+                            }
+                            content_json->rotation_sources_count = validCount;
+                        }
+                    }
+                }
 
                 // TODO: use checkCustomTonie to validate
                 // TODO validate rUID
@@ -208,6 +240,22 @@ error_t save_content_json(const char *json_path, contentJson_t *content_json)
     jsonAddStringToObject(contentJson, "tonie_model", content_json->tonie_model);
     cJSON_AddBoolToObject(contentJson, "hide", content_json->hide);
     cJSON_AddBoolToObject(contentJson, "claimed", content_json->claimed);
+    if (content_json->rotation_mode != NULL && osStrlen(content_json->rotation_mode) > 0 && osStrcmp(content_json->rotation_mode, "off") != 0)
+    {
+        jsonAddStringToObject(contentJson, "rotation_mode", content_json->rotation_mode);
+        cJSON_AddNumberToObject(contentJson, "rotation_index", content_json->rotation_index);
+    }
+    if (content_json->rotation_sources != NULL && content_json->rotation_sources_count > 0)
+    {
+        cJSON *rotArray = cJSON_AddArrayToObject(contentJson, "rotation_sources");
+        for (size_t i = 0; i < content_json->rotation_sources_count; i++)
+        {
+            if (content_json->rotation_sources[i] != NULL)
+            {
+                cJSON_AddItemToArray(rotArray, cJSON_CreateString(content_json->rotation_sources[i]));
+            }
+        }
+    }
     cJSON_AddNumberToObject(contentJson, "_version", CONTENT_JSON_VERSION);
 
     char *jsonRaw = cJSON_Print(contentJson);
@@ -268,9 +316,204 @@ void content_json_update_model(contentJson_t *content_json, uint32_t audio_id, u
     }
 }
 
+static int cmp_str_ptr(const void *a, const void *b)
+{
+    const char *sa = *(const char *const *)a;
+    const char *sb = *(const char *const *)b;
+    return osStrcasecmp(sa, sb);
+}
+
+bool content_json_has_rotation(const contentJson_t *content_json)
+{
+    if (content_json == NULL || content_json->rotation_mode == NULL || content_json->rotation_sources_count == 0)
+    {
+        return false;
+    }
+    return (osStrcmp(content_json->rotation_mode, "sequential") == 0 ||
+            osStrcmp(content_json->rotation_mode, "random") == 0);
+}
+
+bool content_json_advance_rotation(contentJson_t *content_json, settings_t *settings)
+{
+    if (!content_json_has_rotation(content_json) || settings == NULL)
+    {
+        return false;
+    }
+
+    size_t cap = 32;
+    size_t count = 0;
+    char **candidates = osAllocMem(sizeof(char *) * cap);
+    if (candidates == NULL)
+    {
+        return false;
+    }
+
+    for (size_t i = 0; i < content_json->rotation_sources_count; i++)
+    {
+        const char *entry = content_json->rotation_sources[i];
+        if (entry == NULL || osStrlen(entry) == 0)
+        {
+            continue;
+        }
+
+        char *resolved = strdup(entry);
+        resolveSpecialPathPrefix(&resolved, settings);
+
+        if (fsDirExists(resolved))
+        {
+            FsDir *dir = fsOpenDir(resolved);
+            if (dir != NULL)
+            {
+                size_t dirStart = count;
+                FsDirEntry dirEntry;
+                while (fsReadDir(dir, &dirEntry) == NO_ERROR)
+                {
+                    if ((dirEntry.attributes & FS_FILE_ATTR_DIRECTORY) != 0)
+                    {
+                        continue;
+                    }
+                    if (!osStrcmp(dirEntry.name, ".") || !osStrcmp(dirEntry.name, ".."))
+                    {
+                        continue;
+                    }
+                    size_t nlen = osStrlen(dirEntry.name);
+                    if (nlen > 5 && osStrcasecmp(&dirEntry.name[nlen - 5], ".json") == 0)
+                    {
+                        continue;
+                    }
+                    if (nlen > 0 && dirEntry.name[0] == '.')
+                    {
+                        continue;
+                    }
+
+                    if (count >= cap)
+                    {
+                        size_t newCap = cap * 2;
+                        char **tmp = osAllocMem(sizeof(char *) * newCap);
+                        if (tmp == NULL)
+                        {
+                            break;
+                        }
+                        osMemcpy(tmp, candidates, sizeof(char *) * count);
+                        osFreeMem(candidates);
+                        candidates = tmp;
+                        cap = newCap;
+                    }
+
+                    size_t elen = osStrlen(entry);
+                    bool hasSlash = (elen > 0 && entry[elen - 1] == '/');
+                    candidates[count++] = hasSlash
+                                              ? custom_asprintf("%s%s", entry, dirEntry.name)
+                                              : custom_asprintf("%s/%s", entry, dirEntry.name);
+                }
+                fsCloseDir(dir);
+
+                if (count > dirStart + 1)
+                {
+                    qsort(&candidates[dirStart], count - dirStart, sizeof(char *), cmp_str_ptr);
+                }
+            }
+        }
+        else
+        {
+            if (count >= cap)
+            {
+                size_t newCap = cap * 2;
+                char **tmp = osAllocMem(sizeof(char *) * newCap);
+                if (tmp != NULL)
+                {
+                    osMemcpy(tmp, candidates, sizeof(char *) * count);
+                    osFreeMem(candidates);
+                    candidates = tmp;
+                    cap = newCap;
+                }
+            }
+            if (count < cap)
+            {
+                candidates[count++] = strdup(entry);
+            }
+        }
+
+        osFreeMem(resolved);
+    }
+
+    if (count == 0)
+    {
+        osFreeMem(candidates);
+        return false;
+    }
+
+    size_t chosen = 0;
+    if (osStrcmp(content_json->rotation_mode, "random") == 0)
+    {
+        static bool seeded = false;
+        if (!seeded)
+        {
+            srand((unsigned int)(time(NULL) ^ (uintptr_t)content_json));
+            seeded = true;
+        }
+        if (count == 1)
+        {
+            chosen = 0;
+        }
+        else
+        {
+            size_t last = content_json->rotation_index % count;
+            chosen = (size_t)rand() % count;
+            if (chosen == last)
+            {
+                chosen = (last + 1 + ((size_t)rand() % (count - 1))) % count;
+            }
+        }
+        content_json->rotation_index = (uint32_t)chosen;
+    }
+    else
+    {
+        chosen = content_json->rotation_index % count;
+        content_json->rotation_index = (uint32_t)((chosen + 1) % count);
+    }
+
+    TRACE_INFO("Rotation (%s): selected [%zu/%zu] '%s'\r\n", content_json->rotation_mode, chosen + 1, count, candidates[chosen]);
+
+    if (content_json->source != NULL)
+    {
+        osFreeMem(content_json->source);
+    }
+    content_json->source = strdup(candidates[chosen]);
+    content_json->live = true;
+    content_json->nocloud = true;
+    content_json->_updated = true;
+
+    for (size_t i = 0; i < count; i++)
+    {
+        osFreeMem(candidates[i]);
+    }
+    osFreeMem(candidates);
+
+    return true;
+}
+
 void free_content_json(contentJson_t *content_json)
 {
     content_json->_valid = false;
+    if (content_json->rotation_mode)
+    {
+        osFreeMem(content_json->rotation_mode);
+        content_json->rotation_mode = NULL;
+    }
+    if (content_json->rotation_sources)
+    {
+        for (size_t i = 0; i < content_json->rotation_sources_count; i++)
+        {
+            if (content_json->rotation_sources[i])
+            {
+                osFreeMem(content_json->rotation_sources[i]);
+            }
+        }
+        osFreeMem(content_json->rotation_sources);
+        content_json->rotation_sources = NULL;
+        content_json->rotation_sources_count = 0;
+    }
     if (content_json->source)
     {
         osFreeMem(content_json->source);

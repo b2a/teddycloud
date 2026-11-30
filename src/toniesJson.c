@@ -1,4 +1,5 @@
 #include "toniesJson.h"
+#include "file_index_cache.h"
 #include "fs_port.h"
 #include "os_port.h"
 #include "settings.h"
@@ -59,6 +60,7 @@ void tonies_init()
         toniesV2JsonInitialized = true;
     }
     mutex_unlock(MUTEX_TONIES_JSON_CACHE);
+    file_index_cache_invalidate_all();
 }
 
 void tonies_downloadBody(void *src_ctx, HttpClientContext *cloud_ctx, const char *payload, size_t length, error_t error)
@@ -751,4 +753,5 @@ void tonies_deinit()
 
     toniesJsonInitialized = false;
     mutex_unlock(MUTEX_TONIES_JSON_CACHE);
+    file_index_cache_invalidate_all();
 }
