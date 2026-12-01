@@ -39,6 +39,8 @@ error_t load_content_json(const char *content_path, contentJson_t *content_json,
     content_json->rotation_sources = NULL;
     content_json->rotation_sources_count = 0;
     content_json->rotation_index = 0;
+    content_json->random_chapter = false;
+    content_json->last_random_chapter = 0;
     content_json->_valid = false;
     content_json->_create_if_missing = create_if_missing;
 
@@ -94,6 +96,8 @@ error_t load_content_json(const char *content_path, contentJson_t *content_json,
                 content_json->claimed = jsonGetBool(contentJson, "claimed");
                 content_json->rotation_mode = jsonGetString(contentJson, "rotation_mode");
                 content_json->rotation_index = jsonGetUInt32(contentJson, "rotation_index");
+                content_json->random_chapter = jsonGetBool(contentJson, "random_chapter");
+                content_json->last_random_chapter = jsonGetUInt32(contentJson, "last_random_chapter");
 
                 cJSON *rotSources = cJSON_GetObjectItemCaseSensitive(contentJson, "rotation_sources");
                 if (cJSON_IsArray(rotSources))
@@ -255,6 +259,11 @@ error_t save_content_json(const char *json_path, contentJson_t *content_json)
                 cJSON_AddItemToArray(rotArray, cJSON_CreateString(content_json->rotation_sources[i]));
             }
         }
+    }
+    if (content_json->random_chapter)
+    {
+        cJSON_AddBoolToObject(contentJson, "random_chapter", content_json->random_chapter);
+        cJSON_AddNumberToObject(contentJson, "last_random_chapter", content_json->last_random_chapter);
     }
     cJSON_AddNumberToObject(contentJson, "_version", CONTENT_JSON_VERSION);
 

@@ -658,17 +658,58 @@ error_t handleCloudContentExt(HttpConnection *connection, const char_t *uri, con
     uint8_t *token = connection->private.authentication_token;
 
     bool can_use_cloud = !(!client_ctx->settings->cloud.enabled || (api == V2_CONTENT && !client_ctx->settings->cloud.enableV2Content) || (tonieInfo->json.nocloud && !tonieInfo->json.cloud_override));
-    if (tonieInfo->json._source_type == CT_SOURCE_STREAM)
+    bool use_random_chapter_stream = (!noPassword &&
+                                      tonieInfo->json.random_chapter &&
+                                      tonieInfo->exists &&
+                                      tonieInfo->valid &&
+                                      tonieInfo->json._source_type != CT_SOURCE_STREAM &&
+                                      tonieInfo->additional.track_positions.count > 1);
+    size_t effective_skip_seconds = tonieInfo->json.skip_seconds;
+    char *effective_stream_source = tonieInfo->json._source_resolved;
+
+    if (use_random_chapter_stream)
+    {
+        size_t track_count = tonieInfo->additional.track_positions.count;
+        size_t chosen = 0;
+        if (connection->request.Range.start == 0)
+        {
+            static bool seeded_ch = false;
+            if (!seeded_ch)
+            {
+                srand((unsigned int)(time(NULL) ^ (uintptr_t)tonieInfo));
+                seeded_ch = true;
+            }
+            size_t last = tonieInfo->json.last_random_chapter % track_count;
+            chosen = (size_t)rand() % track_count;
+            if (chosen == last)
+            {
+                chosen = (last + 1 + ((size_t)rand() % (track_count - 1))) % track_count;
+            }
+            tonieInfo->json.last_random_chapter = (uint32_t)chosen;
+            tonieInfo->json._updated = true;
+            saveTonieInfo(tonieInfo, false);
+        }
+        else
+        {
+            chosen = tonieInfo->json.last_random_chapter % track_count;
+        }
+        effective_skip_seconds = tonieInfo->additional.track_positions.pos[chosen];
+        effective_stream_source = tonieInfo->contentPath;
+        TRACE_INFO("Random chapter stream for rUID %s: chapter [%zu/%zu] at %" PRIuSIZE "s from %s\r\n",
+                   ruid, chosen + 1, track_count, effective_skip_seconds, effective_stream_source);
+    }
+
+    if (tonieInfo->json._source_type == CT_SOURCE_STREAM || use_random_chapter_stream)
     {
         char *streamFileRel = &tonieInfo->json._streamFile[osStrlen(client_ctx->settings->internal.datadirfull)];
-        TRACE_INFO("Serve streaming content from %s\r\n", tonieInfo->json._source_resolved);
+        TRACE_INFO("Serve streaming content from %s\r\n", effective_stream_source);
         connection->response.keepAlive = true;
 
         ffmpeg_stream_ctx_t ffmpeg_ctx;
         ffmpeg_ctx.append = (connection->request.Range.start != 0);
         ffmpeg_ctx.sweep = client_ctx->settings->encode.ffmpeg_sweep_startup_buffer;
-        ffmpeg_ctx.source = tonieInfo->json._source_resolved;
-        ffmpeg_ctx.skip_seconds = tonieInfo->json.skip_seconds;
+        ffmpeg_ctx.source = effective_stream_source;
+        ffmpeg_ctx.skip_seconds = effective_skip_seconds;
         ffmpeg_ctx.targetFile = tonieInfo->json._streamFile;
 
         stream_ctx_t *stream_ctx = &client_ctx->state->box.stream_ctx;
@@ -1075,7 +1116,7 @@ void process_freshness_check(client_ctx_t *client_ctx, TonieFreshnessCheckReques
             content_json_update_model(&tonieInfo->json, boxAudioId, NULL);
         }
 
-        if (tonieInfo->json.live || tonieInfo->updated || (tonieInfo->json._source_type == CT_SOURCE_STREAM) || (tonieInfo->json._source_type == CT_SOURCE_TAP_STREAM) || content_json_has_rotation(&tonieInfo->json) || isFlex)
+        if (tonieInfo->json.live || tonieInfo->updated || (tonieInfo->json._source_type == CT_SOURCE_STREAM) || (tonieInfo->json._source_type == CT_SOURCE_TAP_STREAM) || content_json_has_rotation(&tonieInfo->json) || tonieInfo->json.random_chapter || isFlex)
         {
             freshResp->tonie_marked[freshResp->n_tonie_marked++] = freshReq->tonie_infos[i]->uid;
         }

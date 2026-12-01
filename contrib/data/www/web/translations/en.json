@@ -2733,6 +2733,13 @@
             "saveError": "Failed to save rotation settings",
             "badgeRandom": "Random ({{count}})",
             "badgeSequential": "Rotation ({{count}})"
+        },
+        "randomChapter": {
+            "title": "Start at Random Chapter",
+            "colTitle": "Random Chapter",
+            "label": "Start at a random track when placed (Live Stream)",
+            "hint": "Automatically enables Live & NoCloud and jumps to a random chapter of this Tonie on every placement.",
+            "saveError": "Failed to save random chapter setting"
         }
     },
     "toniesJsonSearch": {

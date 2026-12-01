@@ -2733,6 +2733,13 @@
             "saveError": "Rotation konnte nicht gespeichert werden",
             "badgeRandom": "Zufällig ({{count}})",
             "badgeSequential": "Rotation ({{count}})"
+        },
+        "randomChapter": {
+            "title": "Zufälliges Kapitel starten",
+            "colTitle": "Zufalls-Kapitel",
+            "label": "Beim Aufsetzen bei einem zufälligen Titel starten (Live-Stream)",
+            "hint": "Aktiviert automatisch Live & NoCloud und springt bei jedem Aufsetzen zu einem zufälligen Kapitel dieses Tonies.",
+            "saveError": "Zufälliges Kapitel konnte nicht gespeichert werden"
         }
     },
     "toniesJsonSearch": {

@@ -38,6 +38,9 @@ typedef struct
     size_t rotation_sources_count;
     uint32_t rotation_index;
 
+    bool_t random_chapter;
+    uint32_t last_random_chapter;
+
     bool_t _has_cloud_auth;
     ct_source_t _source_type;
     char *_streamFile;

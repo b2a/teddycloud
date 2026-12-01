@@ -5081,6 +5081,24 @@ error_t handleApiContentJsonSet(HttpConnection *connection, const char_t *uri, c
             updated = true;
         }
     }
+    if (queryGet(post_data, "random_chapter", item_data, sizeof(item_data)))
+    {
+        bool_t target_value = false;
+        if (!osStrcmp(item_data, "true"))
+        {
+            target_value = true;
+        }
+        if (target_value != content_json.random_chapter)
+        {
+            content_json.random_chapter = target_value;
+            if (target_value)
+            {
+                content_json.live = true;
+                content_json.nocloud = true;
+            }
+            updated = true;
+        }
+    }
     if (queryGet(post_data, "hide", item_data, sizeof(item_data)))
     {
         bool_t target_value = false;
@@ -5196,6 +5214,7 @@ error_t getTagInfoJson(char ruid[17], cJSON *jsonTarget, client_ctx_t *client_ct
             cJSON_AddBoolToObject(jsonEntry, "hide", tafInfo->json.hide);
             cJSON_AddBoolToObject(jsonEntry, "claimed", tafInfo->json.claimed);
             cJSON_AddStringToObject(jsonEntry, "source", tafInfo->json.source);
+            cJSON_AddBoolToObject(jsonEntry, "randomChapter", tafInfo->json.random_chapter);
             cJSON_AddStringToObject(jsonEntry, "rotationMode",
                                     (tafInfo->json.rotation_mode != NULL && osStrlen(tafInfo->json.rotation_mode) > 0)
                                         ? tafInfo->json.rotation_mode
